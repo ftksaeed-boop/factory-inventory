@@ -619,7 +619,7 @@ function start(){
     if(expired(r)) return;
     if(!r.ok){ toast(r.msg||'Error','err'); return; }
     DATA=r; ME=r.user;
-    var roleAr = {ADMIN:'Admin', STORE:'Warehouse Keeper', VIEW:'Viewer'}[ME.role] || ME.role;
+    var roleAr = {ADMIN:'Admin', STORE:'Abdelrahman', VIEW:'Viewer'}[ME.role] || ME.role;
     $('#who').innerHTML = esc(ME.name)+'<br>'+roleAr;
     $$('nav button')[1].classList.toggle('hide', !can('MOVE'));
     $('#nav-cnt').classList.toggle('hide', !can('COUNT'));
@@ -1492,7 +1492,7 @@ $('#u-add').onclick=function(){
 function editUser(i){
   var u=USR.rows[i], box=$('#uc-'+i);
   box.innerHTML='<label>Name</label><input id="ue-name" value="'+esc(u.name)+'">'+
-    '<label>Template</label><select id="ue-role"><option value="ADMIN">Admin</option><option value="STORE">Warehouse Keeper</option><option value="VIEW">Viewer</option></select>'+
+    '<label>Template</label><select id="ue-role"><option value="ADMIN">Admin</option><option value="STORE">Abdelrahman</option><option value="VIEW">Viewer</option></select>'+
     '<label>Permissions</label>'+
     USR.perms.map(function(k){ return '<label class="chk"><input type="checkbox" data-p="'+k+'"'+(u.perms[k]?' checked':'')+'> '+PERM_LABEL[k]+'</label>'; }).join('')+
     '<label class="chk"><input type="checkbox" id="ue-act"'+(u.active?' checked':'')+'> Active (can sign in)</label>'+
