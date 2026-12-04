@@ -868,7 +868,7 @@ function submitMove(force){
     warehouse:$('#m-wh').value, ref:$('#m-ref').value, date:$('#m-date').value || today(), force:!!force,
     cid: newCid()
   };
-  if(navigator.onLine===false){ queueMove(p); return; }
+  if(navigator.onLine===false){ queueChecked(p); return; }
   btn.disabled=true; btn.textContent='Saving…';
   call('apiAddMovement', T, p).then(function(r){
     btn.disabled=false; btn.textContent='Save movement';
@@ -884,7 +884,7 @@ function submitMove(force){
     refreshAfterChange();
   }).catch(function(e){
     btn.disabled=false; btn.textContent='Save movement';
-    if(e && e.offline){ queueMove(p); return; }
+    if(e && e.offline){ queueChecked(p); return; }
     toast('Connection problem','err');
   });
 }
@@ -1628,6 +1628,19 @@ function queueMove(p){
   toast('No internet — saved on this phone. It will upload by itself when the internet is back.','ok');
   $('#m-qty').value=''; $('#m-ref').value='';
   refreshMvBal(); updateOffBar();
+}
+function queueChecked(p){
+  if(p.type==='OUT' && !p.force){
+    var b=cachedBal(p.code, p.warehouse);
+    if(b!=null){
+      var now=b+queuedDelta(p.code, p.warehouse);
+      if(p.qty>now){
+        if(!confirm('Last known balance is only '+now+' and you are issuing '+p.qty+'. Save it anyway?')) return;
+        p.force=true;
+      }
+    }
+  }
+  queueMove(p);
 }
 var SYNCING=false;
 function syncQueue(){
