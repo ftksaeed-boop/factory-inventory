@@ -165,6 +165,9 @@ td.dp{color:var(--ok)} td.dm{color:var(--bad)}
 .ucard .hd b{flex:1}
 .chk{display:flex;align-items:center;gap:8px;margin:7px 0;font-size:14px;color:var(--tx);font-weight:400}
 .chk input{width:auto;margin:0}
+#offbar{background:var(--warnb);color:var(--warn);font-size:13px;padding:8px 16px;
+  position:sticky;top:56px;z-index:59;border-bottom:1px solid var(--bd)}
+#offbar a{color:var(--bad);font-weight:700}
 /* ---------- POs / WOs ---------- */
 .p-pen{background:var(--warnb);color:var(--warn)}
 .pocard{border:1px solid var(--bd);border-radius:13px;padding:12px;margin-bottom:10px;background:var(--card)}
@@ -216,6 +219,7 @@ td.dp{color:var(--ok)} td.dm{color:var(--bad)}
     <button id="hdr-usr" class="hide">Users</button>
     <button id="out">Sign out</button>
   </header>
+  <div id="offbar" class="hide"></div>
 
   <main>
     <!-- HOME -->
@@ -537,6 +541,15 @@ td.dp{color:var(--ok)} td.dm{color:var(--bad)}
   </div>
 </div>
 
+<div id="rjm" class="mdl hide">
+  <div class="box">
+    <h3>Movements that could not be saved</h3>
+    <p class="mut" style="margin:0 0 10px">These were recorded without internet but the server refused them (for example the balance would go negative, or the work order was closed). Save anyway or discard.</p>
+    <div id="rj-list"></div>
+    <button class="btn gh" id="rj-close">Close</button>
+  </div>
+</div>
+
 <script>
 /* ===================== CORE ===================== */
 var T = localStorage.getItem('fk_token') || '';
@@ -545,8 +558,10 @@ var mvItem = null, ldItem = null, mvType = 'IN';
 
 /* Backend = Apps Script JSON API (doPost). text/plain = no CORS preflight. */
 var API_URL = 'https://script.google.com/macros/s/AKfycbw-mHVd7tPIl_oRLRrIVlZ0Tb__cYO-K8HurGyajaYRJjLfgVb7fknzoe9OmP7BVhY/exec';
+function offErr(){ var e=new Error('No connection — check the internet and try again'); e.offline=true; return e; }
 function call(fn){
   var a = [].slice.call(arguments,1);
+  if(navigator.onLine===false) return Promise.reject(offErr());
   return fetch(API_URL, {
     method:'POST', redirect:'follow', credentials:'omit',
     headers:{'Content-Type':'text/plain;charset=utf-8'},
@@ -554,7 +569,7 @@ function call(fn){
   }).then(function(r){
     if(!r.ok) throw new Error('Server error '+r.status);
     return r.json();
-  }, function(){ throw new Error('No connection — check the internet and try again'); })
+  }, function(){ throw offErr(); })
   .then(function(j){
     if(j && j.__err) throw new Error(j.__err);
     return j ? j.r : null;
@@ -641,7 +656,8 @@ function doLogin(){
   });
 }
 $('#out').onclick = function(){
-  call('apiLogout', T); localStorage.removeItem('fk_token'); T='';
+  if(queue().length){ toast('Wait — '+queue().length+' movement(s) on this phone are not uploaded yet','err'); syncQueue(); return; }
+  call('apiLogout', T).catch(function(){}); localStorage.removeItem('fk_token'); T='';
   $('#app').classList.add('hide'); $('#login').classList.remove('hide');
 };
 
@@ -653,6 +669,18 @@ function start(){
   call('apiBootstrap', T).then(function(r){
     if(expired(r)) return;
     if(!r.ok){ toast(r.msg||'Error','err'); return; }
+    try{ localStorage.setItem('fk_boot', JSON.stringify(r)); }catch(e){}
+    applyBoot(r);
+    cacheBalances(); syncQueue();
+  }).catch(function(e){
+    var c = localStorage.getItem('fk_boot');
+    if(e && e.offline && c){
+      var r = JSON.parse(c); r.today = today(); applyBoot(r);
+      toast('Offline — showing the last saved data. IN / OUT still work.','err');
+    } else toast('Connection problem','err');
+  });
+}
+function applyBoot(r){
     DATA=r; ME=r.user;
     var roleAr = {ADMIN:'Admin', STORE:'Abdelrahman', VIEW:'Viewer'}[ME.role] || ME.role;
     $('#who').innerHTML = esc(ME.name)+'<br>'+roleAr;
@@ -681,7 +709,7 @@ function start(){
     $('#k1').textContent=r.kpi.items; $('#k2').textContent=r.kpi.out;
     $('#k3').textContent=r.kpi.order+r.kpi.low; $('#k4').textContent=r.kpi.today;
     drawRecent(r.recent);
-  }).catch(function(){ toast('Connection problem','err'); });
+    updateOffBar();
 }
 
 if(T) start();
@@ -775,11 +803,19 @@ $('#m-wh').addEventListener('change', refreshMvBal);
 function refreshMvBal(){
   if(!mvItem) return;
   var el = $('#m-sel-b'); if(el) el.textContent='Checking balance…';
-  call('apiBalanceOf', T, mvItem.code, $('#m-wh').value).then(function(r){
+  var code=mvItem.code, wh=$('#m-wh').value;
+  call('apiBalanceOf', T, code, wh).then(function(r){
     if(expired(r)) return;
     var el2=$('#m-sel-b'); if(!el2) return;
-    if(r.ok) el2.innerHTML='Current balance in '+esc($('#m-wh').value)+': <b class="num">'+r.balance+'</b>';
-  }).catch(function(){});
+    if(r.ok){ setCachedBal(code, wh, r.balance);
+      el2.innerHTML='Current balance in '+esc(wh)+': <b class="num">'+(r.balance+queuedDelta(code, wh))+'</b>'+
+        (queuedDelta(code, wh)?' <span class="mut">(incl. movements waiting to upload)</span>':''); }
+  }).catch(function(){
+    var el2=$('#m-sel-b'); if(!el2) return;
+    var b=cachedBal(code, wh);
+    el2.innerHTML = b==null ? 'Offline — balance not available' :
+      'Last known balance in '+esc(wh)+': <b class="num">'+(b+queuedDelta(code, wh))+'</b> <span class="mut">(offline)</span>';
+  });
 }
 $$('.seg button').forEach(function(b){
   b.onclick=function(){
@@ -826,11 +862,15 @@ function submitMove(force){
   if(!(qty>0)){ toast('Enter a quantity greater than zero','err'); return; }
   var wo = mvType==='OUT' ? $('#m-wo').value : '';
   if(mvType==='OUT' && !wo && !$('#m-ref').value.trim()){ toast('Choose a work order, or write what this issue is for','err'); return; }
-  var btn=$('#m-go'); btn.disabled=true; btn.textContent='Saving…';
-  call('apiAddMovement', T, {
+  var btn=$('#m-go');
+  var p = {
     code:mvItem.code, type:mvType, qty:qty, unit:$('#m-unit').value, wo:wo,
-    warehouse:$('#m-wh').value, ref:$('#m-ref').value, date:$('#m-date').value, force:!!force
-  }).then(function(r){
+    warehouse:$('#m-wh').value, ref:$('#m-ref').value, date:$('#m-date').value || today(), force:!!force,
+    cid: newCid()
+  };
+  if(navigator.onLine===false){ queueMove(p); return; }
+  btn.disabled=true; btn.textContent='Saving…';
+  call('apiAddMovement', T, p).then(function(r){
     btn.disabled=false; btn.textContent='Save movement';
     if(expired(r)) return;
     if(!r.ok){
@@ -839,10 +879,12 @@ function submitMove(force){
     }
     toast(r.msg,'ok');
     $('#m-qty').value=''; $('#m-ref').value='';
+    setCachedBal(p.code, p.warehouse, r.balance);
     var el=$('#m-sel-b'); if(el) el.innerHTML='Current balance in '+esc($('#m-wh').value)+': <b class="num">'+r.balance+'</b>';
     refreshAfterChange();
-  }).catch(function(){
+  }).catch(function(e){
     btn.disabled=false; btn.textContent='Save movement';
+    if(e && e.offline){ queueMove(p); return; }
     toast('Connection problem','err');
   });
 }
@@ -1553,6 +1595,113 @@ function editUser(i){
       toast(r.msg,'ok'); loadUsers();
     }).catch(function(){ b.disabled=false; b.textContent='Save'; toast('Connection problem','err'); });
   };
+}
+
+/* ===================== OFFLINE ===================== */
+/* IN / OUT recorded without internet are kept on this phone and uploaded
+   in order when the connection is back. Each carries a client id (cid) so
+   the server never saves the same movement twice. */
+function newCid(){ return 'c'+Date.now().toString(36)+Math.random().toString(36).slice(2,9); }
+function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)||'null'); }catch(e){ return null; } }
+function lsSet(k,v){ localStorage.setItem(k, JSON.stringify(v)); }
+function queue(){ return lsGet('fk_queue')||[]; }
+function rejected(){ return lsGet('fk_rejected')||[]; }
+function cachedBal(code, wh){ var m=lsGet('fk_balmap')||{}; var v=m[code+'|'+wh]; return v==null?null:v; }
+function setCachedBal(code, wh, b){ var m=lsGet('fk_balmap')||{}; m[code+'|'+wh]=b; lsSet('fk_balmap', m); }
+function cacheBalances(){
+  call('apiBalances', T).then(function(r){
+    if(!r || !r.ok) return; var m={};
+    r.rows.forEach(function(x){ m[x.code+'|'+x.warehouse]=x.balance; });
+    lsSet('fk_balmap', m);
+  }).catch(function(){});
+}
+function queuedDelta(code, wh){
+  return queue().reduce(function(s,q){
+    if(q.p.code!==code || q.p.warehouse!==wh) return s;
+    return s + (q.p.type==='IN' ? q.p.qty : -q.p.qty);
+  }, 0);
+}
+function queueMove(p){
+  var q=queue();
+  q.push({ p:p, by: ME ? ME.name : '', name: mvItem ? mvItem.name : p.code, color: mvItem ? mvItem.color : '', at: Date.now() });
+  lsSet('fk_queue', q);
+  toast('No internet — saved on this phone. It will upload by itself when the internet is back.','ok');
+  $('#m-qty').value=''; $('#m-ref').value='';
+  refreshMvBal(); updateOffBar();
+}
+var SYNCING=false;
+function syncQueue(){
+  if(SYNCING || !T || !queue().length || navigator.onLine===false) { updateOffBar(); return; }
+  SYNCING=true; updateOffBar();
+  var done=0;
+  (function next(){
+    var q=queue();
+    if(!q.length){ return finish(); }
+    var it=q[0];
+    if(ME && it.by && it.by!==ME.name){
+      moveToRejected(it, 'Recorded by '+it.by+' — sign in as '+it.by+' to upload it'); return next();
+    }
+    call('apiAddMovement', T, it.p).then(function(r){
+      if(r && r.reauth){ SYNCING=false; expired(r); return; }
+      var q2=queue(); q2.shift(); lsSet('fk_queue', q2);
+      if(r && r.ok){ done++; if(r.balance!=null) setCachedBal(it.p.code, it.p.warehouse, r.balance); }
+      else moveToRejected(it, (r && r.msg) || 'Not saved');
+      next();
+    }).catch(function(){ finish(); });
+  })();
+  function finish(){
+    SYNCING=false; updateOffBar();
+    if(done){ toast(done+' movement(s) uploaded from this phone','ok'); if(DATA) refreshAfterChange(); }
+  }
+}
+function moveToRejected(it, msg){
+  var q=queue().filter(function(x){ return x.p.cid!==it.p.cid; }); lsSet('fk_queue', q);
+  var r=rejected(); it.msg=msg; r.push(it); lsSet('fk_rejected', r);
+}
+function updateOffBar(){
+  var bar=$('#offbar'); if(!bar) return;
+  var n=queue().length, rj=rejected().length, off=navigator.onLine===false, h='';
+  if(off) h+='<b>Offline</b> — you can still record IN / OUT. ';
+  if(n) h+=n+' movement(s) waiting to upload'+(SYNCING?' — uploading…':'')+'. ';
+  if(rj) h+='<a href="#" id="rj-open">'+rj+' could not be saved — review</a>';
+  bar.innerHTML=h; bar.classList.toggle('hide', !h);
+  var a=$('#rj-open'); if(a) a.onclick=function(e){ e.preventDefault(); openRejected(); };
+}
+function openRejected(){
+  var box=$('#rj-list'); var list=rejected();
+  if(!list.length){ $('#rjm').classList.add('hide'); updateOffBar(); return; }
+  box.innerHTML=list.map(function(it,i){
+    var p=it.p;
+    return '<div class="pocard"><div class="hd"><b>'+esc(p.type)+' '+p.qty+' '+esc(p.unit)+'</b>'+
+      '<span class="mut">'+esc(p.date)+' · '+esc(p.warehouse)+'</span></div>'+
+      '<div>'+esc(it.name)+' <span class="mut">'+esc(it.color)+'</span></div>'+
+      (p.wo||p.ref?'<div class="mut">'+esc([p.wo,p.ref].filter(String).join(' · '))+'</div>':'')+
+      '<div class="info" style="margin-top:8px">'+esc(it.msg)+'</div>'+
+      '<div class="bt"><button class="act" data-rj-force="'+i+'">Save anyway</button>'+
+      '<button class="act" data-rj-del="'+i+'">Discard</button></div></div>';
+  }).join('');
+  $('#rjm').classList.remove('hide');
+  $$('#rj-list [data-rj-del]').forEach(function(b){ b.onclick=function(){
+    if(!confirm('Discard this movement? It will not be saved.')) return;
+    var r=rejected(); r.splice(Number(b.dataset.rjDel),1); lsSet('fk_rejected', r); openRejected(); }; });
+  $$('#rj-list [data-rj-force]').forEach(function(b){ b.onclick=function(){
+    var i=Number(b.dataset.rjForce), it=rejected()[i]; b.disabled=true;
+    it.p.force=true;
+    call('apiAddMovement', T, it.p).then(function(r){
+      if(expired(r)) return;
+      if(!r.ok){ b.disabled=false; toast(r.msg||'Not saved','err'); return; }
+      var rr=rejected(); rr.splice(i,1); lsSet('fk_rejected', rr);
+      toast(r.msg,'ok'); refreshAfterChange(); openRejected();
+    }).catch(function(){ b.disabled=false; toast('No connection — try again when online','err'); });
+  }; });
+}
+$('#rj-close').onclick=function(){ $('#rjm').classList.add('hide'); updateOffBar(); };
+window.addEventListener('online', function(){ updateOffBar(); syncQueue(); });
+window.addEventListener('offline', updateOffBar);
+setInterval(syncQueue, 60000);
+updateOffBar();
+if('serviceWorker' in navigator && location.protocol==='https:'){
+  navigator.serviceWorker.register('sw.js').catch(function(){});
 }
 </script>
 </body>
