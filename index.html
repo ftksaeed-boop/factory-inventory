@@ -187,9 +187,11 @@ td.dp{color:var(--ok)} td.dm{color:var(--bad)}
 @media(min-width:720px){
   .mdl{align-items:center} .mdl .box{border-radius:18px}
   .kpis{grid-template-columns:repeat(4,1fr)}
-  body{padding-bottom:20px}
-  nav{position:static;max-width:1050px;margin:14px auto 0;border-radius:14px;
-      border:1px solid var(--bd)}
+  body{padding-bottom:84px}
+  nav{left:50%;right:auto;bottom:12px;transform:translateX(-50%);width:calc(100% - 32px);max-width:1050px;
+      border:1px solid var(--bd);border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.22);padding-bottom:0}
+  nav button{flex-direction:row;justify-content:center;gap:7px;padding:11px 6px;font-size:13.5px}
+  nav button .ic{font-size:17px}
 }
 @media(min-width:1200px){
   main{max-width:1400px;padding:18px 24px}
