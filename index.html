@@ -937,9 +937,16 @@ function loadBal(){
     BAL=r.rows; drawBal();
   }).catch(function(){ toast('Connection problem','err'); });
 }
+function balAll(){
+  /* STOOCK BALANCE only lists items that have movements — add the rest with 0 */
+  var seen={}; BAL.forEach(function(b){ seen[b.code]=1; });
+  var extra=(DATA&&DATA.items||[]).filter(function(it){ return !seen[it.code]; }).map(function(it){
+    return {supplier:it.supplier, warehouse:'—', code:it.code, name:it.name, color:it.color, totalIn:0, totalOut:0, balance:0}; });
+  return BAL.concat(extra);
+}
 function balFiltered(){
   var q=$('#b-q').value.trim().toLowerCase(), w=$('#b-wh').value, s=$('#b-sup').value;
-  return BAL.filter(function(b){
+  return balAll().filter(function(b){
     if(w && b.warehouse!==w) return false;
     if(s && b.supplier!==s) return false;
     if(q && (b.code+' '+b.name+' '+b.color).toLowerCase().indexOf(q)<0) return false;
