@@ -291,7 +291,34 @@ td.dp{color:var(--ok)} td.dm{color:var(--bad)}
           <select id="b-sup"></select>
         </div>
         <button class="btn gh" id="b-csv">Export to Excel</button>
+        <button class="btn gh hide" id="b-add">Add new item</button>
       </div>
+      <div class="card hide" id="ai-form">
+        <h3>New item</h3>
+        <div class="row">
+          <div><label>Item code</label><input id="ai-code" type="number" inputmode="numeric" min="1" step="1"></div>
+          <div><label>Category</label><select id="ai-cat"></select></div>
+        </div>
+        <label>Item name</label><input id="ai-name" placeholder="e.g. Greenlam-MDF-244*122-18mm" autocomplete="off">
+        <div class="row">
+          <div><label>Colour <span class="mut">(optional)</span></label><input id="ai-color" autocomplete="off"></div>
+          <div><label>Supplier</label><input id="ai-sup" list="ai-sups" autocomplete="off" placeholder="Choose or type"><datalist id="ai-sups"></datalist></div>
+        </div>
+        <label>Min level (manual) <span class="mut">(optional — leave empty to use the automatic one)</span></label>
+        <input id="ai-min" type="number" inputmode="decimal" min="0" step="any">
+        <div id="ai-hint" class="hint hide"></div>
+        <p class="mut" style="margin:10px 0 0;font-size:12.5px">Unit, lead time and the automatic min level are calculated by the sheet. Unit follows the item's first movement.</p>
+        <button class="btn" id="ai-go">Save item</button>
+        <button class="btn gh" id="ai-cancel">Close</button>
+
+    <!-- BALANCES -->
+    <section id="v-bal" class="hide">
+      <div class="card">
+        <input id="b-q" placeholder="Search for an item…" autocomplete="off">
+        <div class="row" style="margin-top:9px">
+          <select id="b-wh"></select>
+          <select id="b-sup"></select>
+        </div>
       <div class="card">
         <h3>Stock balances <span class="mut" id="b-n"></span></h3>
         <div class="tw"><table id="t-bal"></table></div>
@@ -714,6 +741,8 @@ function applyBoot(r){
     $('#po-new').classList.toggle('hide', !can('PO'));
     $('#r-po').classList.toggle('hide', !can('PO'));
     $('#wo-new').classList.toggle('hide', !can('WO'));
+    $('#b-add').classList.toggle('hide', !can('ITEMS'));
+    if(!can('ITEMS')) $('#ai-form').classList.add('hide');
     fillWO();
     $('#m-date').value = r.today;
     $('#k1').textContent=r.kpi.items; $('#k2').textContent=r.kpi.out;
@@ -1439,6 +1468,52 @@ function refreshAfterChange(){
   if(!$('#f-box').classList.contains('hide')) $('#f-go').click();
   if(!$('#l-box').classList.contains('hide') && ldItem) $('#l-go').click();
 }
+
+/* ===================== ADD ITEM ===================== */
+function nextItemCode(){
+  var m=0; (DATA.items||[]).forEach(function(it){ var n=Number(it.code); if(!isNaN(n) && n>m) m=n; });
+  return m+1;
+}
+function aiHint(){
+  var sup=$('#ai-sup').value.trim(), h=[];
+  var known=(DATA.leadSups||[]).map(function(x){return x.toLowerCase();});
+  if(sup && known.indexOf(sup.toLowerCase())<0) h.push('<b>'+esc(sup)+'</b> is a new supplier — it is not in SETTINGS, so the default lead time is used until you add it there.');
+  if(!sup) h.push('No supplier — the default lead time is used and the item can\'t go on a purchase order.');
+  var name=$('#ai-name').value.trim().toLowerCase(), col=$('#ai-color').value.trim().toLowerCase();
+  if(name){ var d=(DATA.items||[]).filter(function(it){ return it.name.toLowerCase()===name; });
+    if(d.length) h.push('Same name already exists: '+d.map(function(it){ return esc(it.code)+(it.color?' ('+esc(it.color)+')':''); }).join(', ')+(d.some(function(it){return it.color.toLowerCase()===col;})?' — <b>same colour too</b>':'')); }
+  $('#ai-hint').innerHTML=h.join('<br>'); $('#ai-hint').classList.toggle('hide', !h.length);
+}
+['#ai-sup','#ai-name','#ai-color'].forEach(function(s){ $(s).addEventListener('input', aiHint); });
+$('#b-add').onclick=function(){
+  if(navigator.onLine===false){ toast('Adding an item needs internet','err'); return; }
+  fillSel($('#ai-cat'), DATA.itemCats||DATA.categories||[], 'Choose…');
+  var sups={}; (DATA.leadSups||[]).concat(DATA.suppliers||[]).forEach(function(x){ if(x) sups[x]=1; });
+  $('#ai-sups').innerHTML=Object.keys(sups).sort().map(function(x){ return '<option value="'+esc(x)+'">'; }).join('');
+  ['#ai-name','#ai-color','#ai-sup','#ai-min'].forEach(function(s){ $(s).value=''; });
+  $('#ai-code').value=nextItemCode(); $('#ai-hint').classList.add('hide');
+  $('#ai-form').classList.remove('hide'); $('#ai-name').focus();
+};
+$('#ai-cancel').onclick=function(){ $('#ai-form').classList.add('hide'); };
+$('#ai-go').onclick=function(){
+  var p={code:$('#ai-code').value.trim(), name:$('#ai-name').value.trim(), color:$('#ai-color').value.trim(),
+         supplier:$('#ai-sup').value.trim(), category:$('#ai-cat').value, minManual:$('#ai-min').value.trim()};
+  if(!/^\d+$/.test(p.code)){ toast('Item code must be a whole number','err'); return; }
+  if(!p.name){ toast('Enter the item name','err'); return; }
+  if(!p.category){ toast('Choose a category','err'); return; }
+  var b=$('#ai-go'); b.disabled=true; b.textContent='Saving…';
+  call('apiAddItem', T, p).then(function(r){
+    b.disabled=false; b.textContent='Save item';
+    if(expired(r)) return;
+    if(!r.ok){ toast(r.msg,'err'); return; }
+    toast(r.msg+' — you can use it in Move now','ok');
+    $('#ai-form').classList.add('hide');
+    call('apiBootstrap',T).then(function(d){
+      if(d && d.ok){ try{ localStorage.setItem('fk_boot', JSON.stringify(d)); }catch(e){} applyBoot(d); }
+    }).catch(function(){});
+    BAL=[]; REO=[]; loadBal();
+  }).catch(function(){ b.disabled=false; b.textContent='Save item'; toast('Connection problem','err'); });
+};
 
 /* ===================== STOCK COUNT ===================== */
 var CNT = [], CNT_WH = '';
